@@ -1,3 +1,5 @@
+"use client";
+
 import React, { useState, useEffect, useRef } from 'react';
 import { 
   Menu, X, User, Instagram, Youtube, 
@@ -8,8 +10,48 @@ import {
   Palette, ChevronRight, BookOpen, CheckCircle,
   Search, Globe, ChevronDown, Tag, Mail, MessageSquare, Send,
   ArrowLeft, ExternalLink, Bold, Italic, Underline, List, Type, Link as LinkIcon, Image as AddImage,
-  Undo, Redo, Lock, ShieldCheck, Upload
+  Undo, Redo, Lock, ShieldCheck, Upload, Sparkles, MessageCircle
 } from 'lucide-react';
+
+// --- Gemini API Configuration ---
+// 修正：在預覽環境中，請保持為空字串 ""，系統會自動注入 Key。
+// 若部署到 Vercel，請將此行改為： const apiKey = process.env.NEXT_PUBLIC_GEMINI_API_KEY || "";
+const apiKey = ""; 
+
+const callGemini = async (prompt, systemInstruction = "") => {
+  // 注意：在 Vercel 部署時，若沒有設定環境變數，這裡會跳出警告
+  // 但在 Canvas 預覽環境中，即使 apiKey 為空，底層環境也會嘗試處理
+  
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+  
+  const payload = {
+    contents: [{ parts: [{ text: prompt }] }],
+  };
+
+  if (systemInstruction) {
+    payload.contents[0].parts[0].text = `${systemInstruction}\n\nUser Query: ${prompt}`;
+  }
+
+  const delays = [1000, 2000, 4000, 8000, 16000];
+  
+  for (let i = 0; i < 5; i++) {
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+
+      const data = await response.json();
+      return data.candidates?.[0]?.content?.parts?.[0]?.text || "AI 無法生成回應。";
+    } catch (e) {
+      if (i === 4) return "連線錯誤，請稍後再試。";
+      await new Promise(r => setTimeout(r, delays[i]));
+    }
+  }
+};
 
 // --- Themes Configuration ---
 const THEMES = {
@@ -274,7 +316,117 @@ const Toast = ({ message, isVisible, onClose, theme }) => {
   );
 };
 
-// NEW: Enhanced Rich Text Editor (WYSIWYG)
+// --- Client-side AI Chat Assistant Widget ---
+const AIChatAssistant = ({ theme }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [messages, setMessages] = useState([
+    { role: 'ai', text: "嗨！我是 Vivi 的 AI 助理。想知道如何提升揮桿技巧，還是需要球場穿搭建議呢？✨" }
+  ]);
+  const [isLoading, setIsLoading] = useState(false);
+  const scrollRef = useRef(null);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages, isOpen]);
+
+  const handleSend = async () => {
+    if (!query.trim()) return;
+    const userMsg = query;
+    setMessages(prev => [...prev, { role: 'user', text: userMsg }]);
+    setQuery("");
+    setIsLoading(true);
+
+    const systemPrompt = `
+      You are Vivi, a 175cm tall female golf influencer and coach. 
+      You are friendly, stylish, and professional. 
+      You use Traditional Chinese (繁體中文).
+      Answer questions about golf techniques (swing, grip, stance) and golf fashion (outfits, brands).
+      Keep answers concise (under 100 words) and encouraging. Use emojis like ⛳️, ✨, 🏌️‍♀️.
+    `;
+
+    const aiResponse = await callGemini(userMsg, systemPrompt);
+    setMessages(prev => [...prev, { role: 'ai', text: aiResponse }]);
+    setIsLoading(false);
+  };
+
+  return (
+    <div className="fixed bottom-6 right-6 z-[60] flex flex-col items-end font-sans">
+      {isOpen && (
+        <div className="mb-4 w-80 md:w-96 bg-white rounded-xl shadow-2xl overflow-hidden border border-gray-100 flex flex-col animate-fade-in-up" style={{ height: '500px' }}>
+          <div className="p-4 text-white flex justify-between items-center" style={{ backgroundColor: theme.primary }}>
+            <div className="flex items-center gap-2">
+              <Sparkles size={18} />
+              <span className="font-bold tracking-wide">Ask Vivi AI</span>
+            </div>
+            <button onClick={() => setIsOpen(false)} className="hover:opacity-70"><X size={18}/></button>
+          </div>
+          
+          <div className="flex-1 p-4 overflow-y-auto bg-gray-50 space-y-4" ref={scrollRef}>
+            {messages.map((m, idx) => (
+              <div key={idx} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div 
+                  className={`max-w-[80%] p-3 rounded-2xl text-sm leading-relaxed shadow-sm ${
+                    m.role === 'user' 
+                      ? 'bg-gray-800 text-white rounded-br-none' 
+                      : 'bg-white text-gray-800 border border-gray-100 rounded-bl-none'
+                  }`}
+                >
+                  {m.text}
+                </div>
+              </div>
+            ))}
+            {isLoading && (
+              <div className="flex justify-start">
+                <div className="bg-white p-3 rounded-2xl rounded-bl-none shadow-sm border border-gray-100 flex gap-1">
+                  <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></span>
+                  <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-100"></span>
+                  <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-200"></span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="p-3 bg-white border-t border-gray-100 flex gap-2">
+            <input 
+              className="flex-1 bg-gray-100 rounded-full px-4 py-2 text-sm outline-none focus:ring-1 focus:ring-gray-300 transition-shadow"
+              placeholder="Ask about golf or style..."
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyPress={(e) => e.key === 'Enter' && handleSend()}
+            />
+            <button 
+              onClick={handleSend}
+              disabled={isLoading}
+              className="p-2 rounded-full text-white transition-opacity hover:opacity-90 disabled:opacity-50"
+              style={{ backgroundColor: theme.primary }}
+            >
+              <Send size={18} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      <button 
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-14 h-14 rounded-full shadow-xl flex items-center justify-center text-white transition-all hover:scale-110 active:scale-95 group relative"
+        style={{ backgroundColor: theme.primary }}
+      >
+        {isOpen ? <X size={24} /> : <MessageCircle size={28} className="group-hover:animate-pulse" />}
+        {!isOpen && (
+          <span className="absolute top-0 right-0 -mt-1 -mr-1 flex h-4 w-4">
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-pink-400 opacity-75"></span>
+            <span className="relative inline-flex rounded-full h-4 w-4 bg-pink-500 text-[8px] items-center justify-center">AI</span>
+          </span>
+        )}
+      </button>
+    </div>
+  );
+};
+
+// Rich Text Editor (WYSIWYG)
 const RichTextEditor = ({ value, onChange, placeholder, theme }) => {
   const contentRef = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -297,7 +449,6 @@ const RichTextEditor = ({ value, onChange, placeholder, theme }) => {
   };
 
   const handleImage = () => {
-    // Option to enter URL or mock upload
     const choice = window.confirm("Click OK to simulate upload, Cancel to enter URL manually.");
     if(choice) {
       setIsUploading(true);
@@ -351,7 +502,7 @@ const RichTextEditor = ({ value, onChange, placeholder, theme }) => {
   );
 };
 
-// NEW: Upload Input Component (Reused)
+// Upload Input Component (Reused)
 const UploadInput = ({ label, value, onChange, placeholder, theme }) => {
   const [isUploading, setIsUploading] = useState(false);
 
@@ -390,7 +541,6 @@ const AdminLogin = ({ onLogin, theme }) => {
 
   const handleGoogleLogin = () => {
     setIsLoading(true);
-    // Simulate API delay
     setTimeout(() => {
       setIsLoading(false);
       onLogin({
@@ -1482,9 +1632,41 @@ const SiteEditor = ({ siteContent, setSiteContent, theme, showToast }) => {
 
 const ContentManager = ({ type, items, setItems, theme, categories, showToast }) => {
   const [newItem, setNewItem] = useState({ title: '', subtitle: '', category: '', type: 'youtube', url: '', steps: [], level: '', content: '', desc: '', image: '', tags: '', authorName: '', authorAvatar: '' });
+  const [isGenerating, setIsGenerating] = useState(false);
   
   const handleDelete = (id) => {
     if(window.confirm("確認刪除?")) setItems(items.filter(i => i.id !== id));
+  };
+
+  // AI Content Generation Logic
+  const handleAIGenerate = async () => {
+    if (!newItem.title) {
+      alert("請先輸入標題 (Title) 以便 AI 生成內容");
+      return;
+    }
+    
+    setIsGenerating(true);
+    let prompt = "";
+    
+    if (type === 'articles') {
+      prompt = `Write a blog post content about golf titled "${newItem.title}". 
+      Format with HTML tags like <p>, <h3>, <ul>, <li>. 
+      Tone: Professional, encouraging, and stylish (Vivi brand). 
+      Language: Traditional Chinese (繁體中文).`;
+    } else if (type === 'teaching') {
+      prompt = `Write a golf lesson guide titled "${newItem.title}". 
+      Include steps and tips. Format with HTML tags like <p>, <h3>, <ul>, <li>. 
+      Tone: Instructional and clear. 
+      Language: Traditional Chinese (繁體中文).`;
+    } else {
+      setIsGenerating(false);
+      return;
+    }
+
+    const aiContent = await callGemini(prompt);
+    setNewItem({ ...newItem, content: aiContent });
+    setIsGenerating(false);
+    showToast("AI Content Generated!");
   };
 
   const handleAdd = () => {
@@ -1627,7 +1809,16 @@ const ContentManager = ({ type, items, setItems, theme, categories, showToast })
           {/* Rich Text for Articles / Teaching */}
           {(type === 'articles' || type === 'teaching') && (
             <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-gray-400 mb-1">Content (Rich Text)</label>
+              <div className="flex justify-between items-end mb-1">
+                <label className="block text-xs font-bold text-gray-400">Content (Rich Text)</label>
+                <button 
+                  onClick={handleAIGenerate} 
+                  disabled={isGenerating}
+                  className="text-xs flex items-center gap-1 text-purple-600 hover:text-purple-800 disabled:opacity-50"
+                >
+                  <Sparkles size={12} /> {isGenerating ? "Generating..." : "AI Draft"}
+                </button>
+              </div>
               <RichTextEditor 
                 value={newItem.content} 
                 onChange={(val) => setNewItem({...newItem, content: val})} 
@@ -1756,6 +1947,7 @@ export default function ViviBrandApp() {
           onArticleSelect={(id) => { setSelectedArticleId(id); setCurrentView('article-detail'); }}
           {...commonProps} 
         />
+        <AIChatAssistant theme={theme} />
       </>
     );
 
